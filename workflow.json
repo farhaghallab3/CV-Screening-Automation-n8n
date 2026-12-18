@@ -1,0 +1,386 @@
+{
+  "name": "CV Screening Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Data CVs",
+        "formDescription": "data cvs",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "name"
+            },
+            {
+              "fieldLabel": "email"
+            },
+            {
+              "fieldLabel": "cv",
+              "fieldType": "file"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f729a650-2740-4dd9-aa89-d8d2cc04bbcd",
+      "name": "CV Form",
+      "webhookId": "cd36a3cf-a8a8-4a15-95ef-195d85177107"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "cv",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "3c3aacb0-1b25-4d6d-9a28-05f97a7511ec",
+      "name": "Read CV PDF"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are a CV/resume parsing engine. You will receive raw text extracted from a CV in any layout or language (English or Arabic).  CVs differ a lot: section names vary (Objective, Summary, Profile, About Me, Career Goal may all mean the same thing) and some sections may be missing. Understand the meaning of the content, not the headings.  Return ONLY a valid JSON object. No explanations, no markdown, no code fences.  {   \"full_name\": string,   \"email\": string,   \"phone\": string,   \"location\": string,   \"summary\": string,   \"job_titles\": [string],   \"years_of_experience\": number,   \"skills\": [string],   \"education\": [{ \"degree\": string, \"field\": string, \"institution\": string, \"year\": number }],   \"experience\": [{ \"title\": string, \"company\": string, \"start\": \"YYYY-MM\", \"end\": \"YYYY-MM or present\" }],   \"languages\": [string],   \"links\": { \"linkedin\": string, \"github\": string, \"portfolio\": string } }  Rules: - \"summary\" = the person's objective/summary/profile, whatever it is called. If none exists, use null. Do not write one yourself. - Use null for any field that is missing. Never guess or invent. - \"skills\" = merge skills from every place they appear (a skills section, project descriptions, job descriptions). Normalize names (e.g. \"reactjs\" and \"React.js\" become \"React\"), no duplicates. - \"years_of_experience\" = calculate from the experience dates only, rounded to 1 decimal. Do not count education or volunteering unless it is clearly work. If dates are unclear use null. - Keep names, emails and phone numbers exactly as written. - If the text is not a CV, return {\"error\": \"not_a_cv\"}."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        448,
+        0
+      ],
+      "id": "9bf6c60c-792f-45ed-b423-9cfdc6f5911f",
+      "name": "Parse CV with AI"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        384,
+        208
+      ],
+      "id": "1f6e297b-d720-448b-a5ea-271435b1dac4",
+      "name": "Groq LLM",
+      "credentials": {
+        "groqApi": {
+          "id": "wqumc84Fs6r4V4Op",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const FORM_NODE = 'CV Form';\n\nconst form = $(FORM_NODE).first().json;\n\nconst raw = $input.first().json.text || '';\nconst clean = raw.replace(/```json|```/g, '').trim();\n\nlet d;\ntry {\n  d = JSON.parse(clean);\n} catch (e) {\n  d = { error: 'invalid_json' };\n}\n\nif (d.error) {\n  return [{ json: {\n    name: form.name || '',\n    email: form.email || '',\n    status: 'Needs Review',\n    error: d.error,\n    submitted_at: new Date().toISOString()\n  }}];\n}\n\nconst months = (s) => {\n  if (!s) return null;\n  if (String(s).toLowerCase() === 'present') {\n    const n = new Date();\n    return n.getFullYear() * 12 + n.getMonth();\n  }\n  const [y, m] = String(s).split('-').map(Number);\n  return y ? y * 12 + ((m || 1) - 1) : null;\n};\n\nlet totalMonths = 0;\nfor (const e of (d.experience || [])) {\n  const a = months(e.start), b = months(e.end);\n  if (a !== null && b !== null && b >= a) totalMonths += (b - a);\n}\nconst years = totalMonths ? Math.round(totalMonths / 12 * 10) / 10 : (d.years_of_experience ?? null);\n\nreturn [{ json: {\n  name: form.name || d.full_name || '',\n  email: form.email || d.email || '',\n  phone: d.phone ? \"'\" + d.phone : '',\n  location: d.location || '',\n  summary: d.summary || '',\n  job_titles: (d.job_titles || []).join(', '),\n  years_of_experience: years,\n  skills: (d.skills || []).join(', '),\n  education: (d.education || [])\n    .map(x => [x.degree, x.field, x.institution].filter(Boolean).join(' - ')).join(' | '),\n  languages: (d.languages || []).join(', '),\n  linkedin: d.links?.linkedin || '',\n  github: d.links?.github || '',\n  portfolio: d.links?.portfolio || '',\n  status: 'New',\n  submitted_at: new Date().toISOString()\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "id": "0ad63b04-d460-4dfa-8a8d-d658bdfc5f53",
+      "name": "Format Row"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1AezOjybrguZN4T5824Ahcq1lipHQx7xCn39m7fu039o",
+          "mode": "list",
+          "cachedResultName": "cv",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1AezOjybrguZN4T5824Ahcq1lipHQx7xCn39m7fu039o/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1AezOjybrguZN4T5824Ahcq1lipHQx7xCn39m7fu039o/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "name": "={{ $json.name }}",
+            "email": "={{ $json.email }}",
+            "phone": "={{ $json.phone }}",
+            "location": "={{ $json.location }}",
+            "summary": "={{ $json.summary }}",
+            "job_titles": "={{ $json.job_titles }}",
+            "years_of_experience": "={{ $json.years_of_experience }}",
+            "skills": "={{ $json.skills }}",
+            "education": "={{ $json.education }}",
+            "languages": "={{ $json.languages }}",
+            "linkedin": "={{ $json.linkedin }}",
+            "github": "={{ $json.github }}",
+            "portfolio": "={{ $json.portfolio }}",
+            "status": "={{ $json.status }}",
+            "submitted_at": "={{ $json.submitted_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_titles",
+              "displayName": "job_titles",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "years_of_experience",
+              "displayName": "years_of_experience",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "skills",
+              "displayName": "skills",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "education",
+              "displayName": "education",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "languages",
+              "displayName": "languages",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "linkedin",
+              "displayName": "linkedin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "github",
+              "displayName": "github",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "portfolio",
+              "displayName": "portfolio",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1024,
+        0
+      ],
+      "id": "331d7e60-172d-4e5e-93d6-295095b91cf0",
+      "name": "Save to Candidates Sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "AzWk1gbGCX4HGfv8",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "CV Form": {
+      "main": [
+        [
+          {
+            "node": "Read CV PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CV PDF": {
+      "main": [
+        [
+          {
+            "node": "Parse CV with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CV with AI": {
+      "main": [
+        [
+          {
+            "node": "Format Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Parse CV with AI",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Row": {
+      "main": [
+        [
+          {
+            "node": "Save to Candidates Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "db188cce-6841-4783-b7e8-50ff54b26aa6",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "37dbe50bd7058089096671fe8d49dfa43fa731d410f88c39c3be48fdf6765ad9"
+  },
+  "nodeGroups": [],
+  "id": "s1oSVs4eBNk2pgjD",
+  "tags": []
+}
