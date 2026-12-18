@@ -1,3 +1,4 @@
+![Workflow](cv_parsing.png)
 # CV Screening Automation (n8n + AI)
 
 Automatically parses CVs submitted through a form and saves structured
